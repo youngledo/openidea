@@ -972,6 +972,20 @@ fn delete_remote_branch_pushes_deletion() {
 }
 
 #[test]
+fn delete_remote_branch_succeeds_when_remote_ref_is_already_gone() {
+    let (fx, bare) = with_remote();
+    fx.git(&["push", "-q", "origin", "main:feature"]);
+    fx.git(&["fetch", "-q", "origin"]);
+    let repo = fx.repo();
+    assert!(repo.branches().unwrap().iter().any(|b| b.remote && b.name == "origin/feature"));
+
+    git_in(&bare, &["branch", "-D", "feature"]);
+
+    repo.delete_remote_branch("origin/feature", &CancellationToken::new(), &|_| {}).unwrap();
+    assert!(!repo.branches().unwrap().iter().any(|b| b.name == "origin/feature"));
+}
+
+#[test]
 fn commit_amend_and_signoff() {
     let fx = Fixture::new();
     fx.write("a", "1\n");

@@ -1242,7 +1242,29 @@ pub(crate) fn delete_remote_branch(
     if name.is_empty() || name.starts_with('-') || name == "HEAD" {
         return Err(IdeError::invalid(format!("invalid remote branch '{branch}'")));
     }
-    cli::run_streaming(r.root(), &["push", "--progress", remote, "--delete", name], cancel, on_output)
+    let tracking = format!("refs/remotes/{branch}");
+    let previous_tracking = repo
+        .try_find_reference(tracking.as_str())
+        .map_err(gx)?
+        .and_then(|mut reference| reference.peel_to_id().ok())
+        .map(|id| id.detach().to_string());
+    match cli::run_streaming(r.root(), &["push", "--progress", remote, "--delete", name], cancel, on_output) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind == ErrorKind::NotFound && error.message.contains("remote ref does not exist") => {
+            // The branch may have been deleted remotely since the local tracking ref was fetched.
+            // Treat deletion as idempotent and remove the stale local tracking ref as well. The
+            // expected value keeps a concurrent fetch from losing a newly recreated ref.
+            let Some(previous_tracking) = previous_tracking else { return Ok(()) };
+            let args = ["update-ref", "-d", tracking.as_str(), previous_tracking.as_str()];
+            let result = cli::run_raw(r.root(), &args, None)?;
+            if result.code == Some(0) || String::from_utf8_lossy(&result.stderr).contains("but expected") {
+                Ok(())
+            } else {
+                Err(cli::failure(&args, &result.stderr, &result.stdout, result.code))
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn push(
